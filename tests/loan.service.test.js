@@ -26,7 +26,13 @@ class FakeLoanRepository {
   async findAll(filters = {}) {
     return [...this.loans.values()]
       .filter((loan) => !filters.roomId || loan.roomId === filters.roomId)
+      .filter((loan) => !filters.instructorId || loan.instructorId === filters.instructorId)
+      .filter((loan) => !filters.guardaId || loan.guardaId === filters.guardaId)
       .map((loan) => ({ ...loan }));
+  }
+
+  async isActiveInstructor(id) {
+    return id === instructorId;
   }
 
   async findById(id) {
@@ -74,17 +80,10 @@ test('createLoan normaliza UUID y crea el estado inicial pendiente', async () =>
   assert.equal(loan.acceptedAt, null);
 });
 
-test('createLoan rechaza cantidades no enteras, no positivas o fuera del tipo SQL', async () => {
+test('createLoan deja las restricciones de cantidad al repositorio y PostgreSQL', async () => {
   const { service } = makeService();
-
-  for (const numeroPc of [0, -1, 1.5, 2_147_483_648]) {
-    await assert.rejects(
-      service.createLoan({ ...validInput, numeroPc }),
-      (error) =>
-        error instanceof DomainError &&
-        error.code === 'VALIDATION_ERROR',
-    );
-  }
+  const loan = await service.createLoan({ ...validInput, numeroPc: 0 });
+  assert.equal(loan.numeroPc, 0);
 });
 
 test('getLoans valida el filtro y normaliza roomId', async () => {
@@ -125,14 +124,72 @@ test('getLoanDetail distingue identificadores inválidos e inexistentes', async 
 test('acceptLoan solo permite la transición pendiente a aprobado una vez', async () => {
   const { service } = makeService();
   const created = await service.createLoan(validInput);
-  const accepted = await service.acceptLoan(created.id);
+  const accepted = await service.acceptLoan(created.id, instructorId);
 
   assert.equal(accepted.estado, 'APROBADO_Y_FIRMADO');
   assert.ok(accepted.acceptedAt);
   await assert.rejects(
-    service.acceptLoan(created.id),
+    service.acceptLoan(created.id, instructorId),
     (error) =>
       error instanceof DomainError &&
       error.code === 'CONFLICT',
+  );
+});
+
+test('createLoan rechaza destinatarios que no sean instructores activos', async () => {
+  const { service } = makeService();
+
+  await assert.rejects(
+    service.createLoan({ ...validInput, instructorId: guardaId }),
+    (error) =>
+      error instanceof DomainError &&
+      error.code === 'VALIDATION_ERROR',
+  );
+});
+
+test('getLoanDetail exige pertenencia y acceptLoan exige el instructor asignado', async () => {
+  const { service } = makeService();
+  const created = await service.createLoan(validInput);
+
+  await assert.rejects(
+    service.getLoanDetail(created.id, { guardaId: instructorId }),
+    (error) =>
+      error instanceof DomainError &&
+      error.code === 'FORBIDDEN',
+  );
+  await assert.rejects(
+    service.acceptLoan(created.id, guardaId),
+    (error) =>
+      error instanceof DomainError &&
+      error.code === 'FORBIDDEN',
+  );
+
+  const accepted = await service.acceptLoan(created.id, instructorId);
+  assert.equal(accepted.estado, 'APROBADO_Y_FIRMADO');
+});
+
+test('getLoans aplica filtros combinados para el aislamiento RBAC', async () => {
+  const { service, repository } = makeService();
+  await service.createLoan(validInput);
+  await service.createLoan({ ...validInput, guardaId: 'other-guard' });
+
+  const guardLoans = await service.getLoans({ guardaId });
+  const instructorLoans = await service.getLoans({ instructorId });
+  const adminLoans = await service.getLoans();
+
+  assert.equal(guardLoans.length, 1);
+  assert.equal(instructorLoans.length, 2);
+  assert.equal(adminLoans.length, 2);
+  assert.equal(repository.loans.size, 2);
+});
+
+test('getLoanDetail rechaza BIGINT fuera de rango sin convertirlo a Number', async () => {
+  const { service } = makeService();
+
+  await assert.rejects(
+    service.getLoanDetail('9223372036854775808'),
+    (error) =>
+      error instanceof DomainError &&
+      error.code === 'VALIDATION_ERROR',
   );
 });
