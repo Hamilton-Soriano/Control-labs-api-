@@ -1,7 +1,7 @@
-import { database } from './config/database';
-import { PostgresLoanRepository } from './repositories/postgres-loan.repository';
+import { prisma } from './db/prisma';
+import { PrismaLoanRepository } from './repositories/prisma-loan.repository';
 import { LoanService } from './services/loan.service';
 
-const loanRepository = new PostgresLoanRepository(database);
+const loanRepository = new PrismaLoanRepository(prisma);
 
 export const loanService = new LoanService(loanRepository);
