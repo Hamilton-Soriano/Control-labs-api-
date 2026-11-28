@@ -3,25 +3,22 @@ import { DomainError } from '../errors/domain.error';
 import {
   Loan,
   LoanFilters,
+  LoanOwnership,
   LoanRepository
 } from '../repositories/loan.repository';
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const MAX_POSTGRES_INTEGER = 2_147_483_647;
+const MAX_POSTGRES_BIGINT = 9_223_372_036_854_775_807n;
 
 export class LoanService {
   constructor(private readonly loanRepository: LoanRepository) {}
 
   public async createLoan(input: ICreateLoanDTO): Promise<Loan> {
-    if (
-      !Number.isSafeInteger(input.numeroPc) ||
-      input.numeroPc <= 0 ||
-      input.numeroPc > MAX_POSTGRES_INTEGER
-    ) {
+    if (!(await this.loanRepository.isActiveInstructor(input.instructorId))) {
       throw new DomainError(
         'VALIDATION_ERROR',
-        'El número de PCs debe ser un entero positivo.'
+        'El instructor seleccionado no existe o no está activo.'
       );
     }
 
@@ -42,11 +39,13 @@ export class LoanService {
     }
 
     return this.loanRepository.findAll({
-      roomId: filters.roomId?.toLowerCase()
+      roomId: filters.roomId?.toLowerCase(),
+      instructorId: filters.instructorId,
+      guardaId: filters.guardaId
     });
   }
 
-  public async getLoanDetail(id: string): Promise<Loan> {
+  public async getLoanDetail(id: string, ownership: LoanOwnership = {}): Promise<Loan> {
     this.validateId(id);
     const loan = await this.loanRepository.findById(id);
     if (!loan) {
@@ -55,11 +54,21 @@ export class LoanService {
         `No existe un préstamo con identificador ${id}.`
       );
     }
+    if (
+      (ownership.instructorId !== undefined &&
+        loan.instructorId !== ownership.instructorId) ||
+      (ownership.guardaId !== undefined && loan.guardaId !== ownership.guardaId)
+    ) {
+      throw new DomainError(
+        'FORBIDDEN',
+        'No tienes permiso para consultar este préstamo.'
+      );
+    }
     return loan;
   }
 
-  public async acceptLoan(id: string): Promise<Loan> {
-    this.validateId(id);
+  public async acceptLoan(id: string, instructorId: string): Promise<Loan> {
+    await this.getLoanDetail(id, { instructorId });
 
     const updatedLoan = await this.loanRepository.updateStatus(
       id,
@@ -77,6 +86,12 @@ export class LoanService {
         `No existe un préstamo con identificador ${id}.`
       );
     }
+    if (currentLoan.instructorId !== instructorId) {
+      throw new DomainError(
+        'FORBIDDEN',
+        'No tienes permiso para aceptar este préstamo.'
+      );
+    }
 
     throw new DomainError(
       'CONFLICT',
@@ -85,7 +100,7 @@ export class LoanService {
   }
 
   private validateId(id: string): void {
-    if (!/^[1-9]\d*$/.test(id)) {
+    if (!/^[1-9]\d*$/.test(id) || BigInt(id) > MAX_POSTGRES_BIGINT) {
       throw new DomainError(
         'VALIDATION_ERROR',
         'El identificador del préstamo debe ser un entero positivo.'
