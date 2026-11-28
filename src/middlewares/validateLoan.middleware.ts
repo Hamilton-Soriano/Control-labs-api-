@@ -1,23 +1,25 @@
 import { Request, Response, NextFunction } from 'express';
-import { ICreateLoanDTO } from '../dtos/loan.dto';
+import { ICreateLoanRequestDTO } from '../dtos/loan.dto';
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const isCreateLoanDTO = (value: unknown): value is ICreateLoanDTO => {
+const isUuid = (value: unknown): value is string =>
+  typeof value === 'string' && UUID_PATTERN.test(value);
+
+const isCreateLoanDTO = (value: unknown): value is ICreateLoanRequestDTO => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false;
   }
 
   const loan = value as Record<string, unknown>;
+  const allowedFields = new Set(['roomId', 'instructorId', 'numeroPc']);
   return (
-    typeof loan.roomId === 'string' &&
-    UUID_PATTERN.test(loan.roomId) &&
-    typeof loan.instructorId === 'string' &&
-    UUID_PATTERN.test(loan.instructorId) &&
-    typeof loan.guardaId === 'string' &&
-    UUID_PATTERN.test(loan.guardaId) &&
-    typeof loan.numeroPc === 'number'
+    Object.keys(loan).every((key) => allowedFields.has(key)) &&
+    isUuid(loan.roomId) &&
+    isUuid(loan.instructorId) &&
+    typeof loan.numeroPc === 'number' &&
+    Number.isInteger(loan.numeroPc)
   );
 };
 
@@ -31,6 +33,46 @@ export const validateLoanPayload = (
     res.status(400).json({
       success: false,
       error: 'Datos del préstamo inválidos.'
+    });
+    return;
+  }
+  next();
+};
+
+const MAX_POSTGRES_BIGINT = '9223372036854775807';
+
+export const validateLoanIdParameter = (
+  req: Request<{ id: string }>,
+  res: Response,
+  next: NextFunction
+): void => {
+  const { id } = req.params;
+  if (
+    !/^[1-9]\d*$/.test(id) ||
+    (id.length === MAX_POSTGRES_BIGINT.length && id > MAX_POSTGRES_BIGINT) ||
+    id.length > MAX_POSTGRES_BIGINT.length
+  ) {
+    res.status(400).json({
+      success: false,
+      code: 'VALIDATION_ERROR',
+      error: 'El identificador del préstamo debe ser un BIGINT positivo válido.'
+    });
+    return;
+  }
+  next();
+};
+
+export const validateLoanSearchQuery = (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): void => {
+  const { roomId } = req.query;
+  if (roomId !== undefined && !isUuid(roomId)) {
+    res.status(400).json({
+      success: false,
+      code: 'VALIDATION_ERROR',
+      error: 'El filtro roomId debe ser un UUID válido.'
     });
     return;
   }
