@@ -1,5 +1,7 @@
 export type DomainErrorCode =
   | 'VALIDATION_ERROR'
+  | 'UNAUTHORIZED'
+  | 'FORBIDDEN'
   | 'NOT_FOUND'
   | 'CONFLICT';
 
