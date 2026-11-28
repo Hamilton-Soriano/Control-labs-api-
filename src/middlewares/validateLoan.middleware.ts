@@ -1,32 +1,80 @@
-import { Request, Response, NextFunction } from 'express'; // Importar los tipos Request, Response y NextFunction de Express
-import { ICreateLoanDTO } from '../dtos/loan.dto'; // Importar la interfaz ICreateLoanDTO desde el archivo loan.dto.ts
+import { Request, Response, NextFunction } from 'express';
+import { ICreateLoanRequestDTO } from '../dtos/loan.dto';
 
-const isCreateLoanDTO = (value: unknown): value is ICreateLoanDTO => { // Función de tipo que verifica si un valor es del tipo ICreateLoanDTO
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) { // Verificar si el valor no es un objeto, es nulo o es un array
-        return false;
-    } 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-    const loan = value as Record<string, unknown>; // Convertir el valor a un objeto genérico para acceder a sus propiedades
-    return (
-        typeof loan.aula === 'string' && loan.aula.trim() !== '' && // Verificar si la propiedad 'aula' es una cadena no vacía
-        typeof loan.numeroPC === 'number' && Number.isInteger(loan.numeroPC) && // Verificar si la propiedad 'numeroPC' es un número entero
-        typeof loan.nombreGuardaEntrega === 'string' && loan.nombreGuardaEntrega.trim() !== '' && // Verificar si la propiedad 'nombreGuardaEntrega' es una cadena no vacía
-        typeof loan.instructorRecibe === 'string' && loan.instructorRecibe.trim() !== '' // Verificar si la propiedad 'instructorRecibe' es una cadena no vacía
-    );
+const isUuid = (value: unknown): value is string =>
+  typeof value === 'string' && UUID_PATTERN.test(value);
+
+const isCreateLoanDTO = (value: unknown): value is ICreateLoanRequestDTO => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  const loan = value as Record<string, unknown>;
+  const allowedFields = new Set(['roomId', 'instructorId', 'numeroPc']);
+  return (
+    Object.keys(loan).every((key) => allowedFields.has(key)) &&
+    isUuid(loan.roomId) &&
+    isUuid(loan.instructorId) &&
+    typeof loan.numeroPc === 'number' &&
+    Number.isInteger(loan.numeroPc)
+  );
 };
 
-export const validateLoanPayload = ( // Middleware para validar el payload de un préstamo
-    req: Request, // Solicitud entrante
-    res: Response, // Respuesta a enviar
-    next: NextFunction // Función para pasar al siguiente middleware o ruta
+export const validateLoanPayload = (
+  req: Request,
+  res: Response,
+  next: NextFunction
 ): void => {
-    const body: unknown = req.body; // Obtener el cuerpo de la solicitud como un valor desconocido
-    if (!isCreateLoanDTO(body)) { // Verificar si el cuerpo de la solicitud no es del tipo ICreateLoanDTO
-        res.status(400).json({ // Enviar una respuesta con estado 400 (Bad Request) y un mensaje de error
-            success: false, // Indicar que la solicitud no fue exitosa
-            error: 'Datos del préstamo inválidos.' // Mensaje de error indicando que los datos del préstamo son inválidos
-        }); 
-        return; // Salir del middleware sin llamar a next() para evitar que la solicitud continúe
-    }
-    next(); // Llamar a next() para pasar al siguiente middleware o ruta si la validación es exitosa
+  const body: unknown = req.body;
+  if (!isCreateLoanDTO(body)) {
+    res.status(400).json({
+      success: false,
+      error: 'Datos del préstamo inválidos.'
+    });
+    return;
+  }
+  next();
+};
+
+const MAX_POSTGRES_BIGINT = '9223372036854775807';
+
+export const validateLoanIdParameter = (
+  req: Request<{ id: string }>,
+  res: Response,
+  next: NextFunction
+): void => {
+  const { id } = req.params;
+  if (
+    !/^[1-9]\d*$/.test(id) ||
+    (id.length === MAX_POSTGRES_BIGINT.length && id > MAX_POSTGRES_BIGINT) ||
+    id.length > MAX_POSTGRES_BIGINT.length
+  ) {
+    res.status(400).json({
+      success: false,
+      code: 'VALIDATION_ERROR',
+      error: 'El identificador del préstamo debe ser un BIGINT positivo válido.'
+    });
+    return;
+  }
+  next();
+};
+
+export const validateLoanSearchQuery = (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): void => {
+  const { roomId } = req.query;
+  if (roomId !== undefined && !isUuid(roomId)) {
+    res.status(400).json({
+      success: false,
+      code: 'VALIDATION_ERROR',
+      error: 'El filtro roomId debe ser un UUID válido.'
+    });
+    return;
+  }
+  next();
 };
